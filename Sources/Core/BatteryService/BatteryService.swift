@@ -54,7 +54,22 @@ enum BatteryService {
 
     /// 系统自己报告的最大容量百分比——与「系统信息 > 电源 > 电池信息 > 最大容量」同源。
     /// Apple 官方明确建议以该值为准（原始读数未经温度/老化的补偿）。
+    /// 优先解析 `-json` 的稳定英文键 sppower_battery_health_maximum_capacity，
+    /// 纯文本匹配仅作兜底：App 进程内文本管道偶发读不到完整输出，JSON 更可靠。
     private static func systemMaximumCapacityPercent() -> Int? {
+        // 主路径：JSON 键名不受系统语言影响
+        let json = ShellRunner.run("/usr/sbin/system_profiler", ["SPPowerDataType", "-json"])
+        if let data = json.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let items = obj["SPPowerDataType"] as? [[String: Any]] {
+            for item in items {
+                if let s = item["sppower_battery_health_maximum_capacity"] as? String {
+                    let digits = s.filter { $0.isNumber }
+                    if let v = Int(digits), v > 0, v <= 100 { return v }
+                }
+            }
+        }
+        // 兜底：纯文本 "Maximum Capacity: 92%"
         let output = ShellRunner.run("/usr/sbin/system_profiler", ["SPPowerDataType"])
         guard let range = output.range(of: "Maximum Capacity:") else { return nil }
         let tail = output[range.upperBound...]
@@ -175,11 +190,20 @@ enum BatteryService {
                 : nil
             var healthDetails = details
             healthDetails[L("健康度数据来源", "Health data source")] = healthSource
+            // 系统报告值与系统设置一致时，明确在摘要里标出来源，用户一眼能看到那个 92%。
+            let summary: String
+            if let systemPercent {
+                summary = L("系统报告最大容量 \(systemPercent)%", "System-reported maximum capacity \(systemPercent)%")
+                    + (health >= 80 ? L("，状态良好", ", in good shape") : health >= 60 ? L("，有明显衰减但可用", ", noticeably worn but usable") : L("，衰减严重", ", badly worn"))
+            } else {
+                summary = L("健康度约 \(Int(health))%", "Health about \(Int(health))%")
+                    + (health >= 80 ? L("，状态良好", ", in good shape") : health >= 60 ? L("，有明显衰减但可用", ", noticeably worn but usable") : L("，衰减严重", ", badly worn"))
+            }
             results.append(CheckResult(
                 id: "battery.health",
                 title: L("电池健康", "Battery health"),
                 status: healthStatus,
-                summary: L("健康度约 \(Int(health))%", "Health about \(Int(health))%") + (health >= 80 ? L("，状态良好", ", in good shape") : health >= 60 ? L("，有明显衰减但可用", ", noticeably worn but usable") : L("，衰减严重", ", badly worn")),
+                summary: summary,
                 rawDetails: healthDetails,
                 isRedFlagHeadline: headline
             ))

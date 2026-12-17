@@ -150,6 +150,12 @@ final class AppModel: ObservableObject {
         self.hasScanned = true
     }
 
+    /// 用户回答"这个 Apple ID 是不是你的账号"，记忆答案后重扫，让判定即时生效。
+    func confirmAccount(_ account: String, isMine: Bool) async {
+        AccountOwnership.set(account, isMine: isMine)
+        await rescan()
+    }
+
     func recordTest(_ result: CheckResult) {
         testResults[result.id] = result
         generatedAt = Date()

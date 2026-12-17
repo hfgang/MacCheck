@@ -1,38 +1,24 @@
 import Foundation
 
-/// 检测场景。同一台机器，「买二手」和「自己的机器」对账号/激活锁的判定完全不同：
-/// 卖家没退出的 Apple ID 是交易红旗；自己机器上登录自己的 Apple ID 是正常使用。
-/// 默认二手验机，保持工具原本的定位与判定强度。
-enum DetectionScenario: String, CaseIterable, Identifiable {
-    case secondHand = "secondHand"
-    case ownDevice = "ownDevice"
+/// 账号归属确认：检测到 Apple ID 后由用户回答"是不是你的账号"，按账号记忆答案。
+/// nil=尚未回答，true=我的，false=不是我的。答案按账号分别保存，换账号不会串。
+enum AccountOwnership {
+    static let storageKeyPrefix = "accountOwnership."
 
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .secondHand: return L("二手验机（买前检测）", "Buying used (pre-purchase check)")
-        case .ownDevice: return L("自有设备自检", "My own device (self-check)")
-        }
+    static func answer(for account: String) -> Bool? {
+        let key = storageKeyPrefix + account
+        guard UserDefaults.standard.object(forKey: key) != nil else { return nil }
+        return UserDefaults.standard.bool(forKey: key)
     }
 
-    var subtitle: String {
-        switch self {
-        case .secondHand: return L("按二手交易风险判定账号与锁定项", "Judge sign-in and locks by resale risk")
-        case .ownDevice: return L("自己的账号与查找功能是正常状态", "Your own account and Find My are expected")
-        }
-    }
-
-    static let storageKey = "detectionScenario"
-
-    static var current: DetectionScenario {
-        let raw = UserDefaults.standard.string(forKey: storageKey) ?? ""
-        return DetectionScenario(rawValue: raw) ?? .secondHand
+    static func set(_ account: String, isMine: Bool) {
+        UserDefaults.standard.set(isMine, forKey: storageKeyPrefix + account)
     }
 }
 
 /// A7：监管与锁定检测——二手交易里最容易被忽视、后果最重的一类问题。
-/// 命中任意一项即产生红旗，因为这些问题"重装系统也解决不了"。
+/// 企业 MDM 监管命中即红旗（重装系统也解决不了），不随账号确认降级。
+/// Apple ID / 激活锁则先问用户"是不是你的账号"：是则忽略，否则报警。
 enum ManagementService {
 
     // MARK: - MDM 监管
@@ -122,9 +108,18 @@ enum ManagementService {
 
     // MARK: - Apple ID / 查找我的 Mac
 
-    private static func isICloudAccountSignedIn() -> Bool {
+    /// 读出当前登录的 Apple ID 账号（邮箱）。读不到返回 nil（未登录或无法解析）。
+    private static func signedInAppleID() -> String? {
         let output = ShellRunner.run("/usr/bin/defaults", ["read", "MobileMeAccounts", "Accounts"])
-        return !output.isEmpty && output.contains("AccountID")
+        // defaults 输出形如：AccountID = "hfgang@gmail.com";
+        guard let r = output.range(of: #"AccountID\s*=\s*"[^"]+""#, options: .regularExpression) else {
+            return output.contains("AccountID") ? "" : nil // 有字段但解析不出，用空串代表"已登录但账号未知"
+        }
+        let matched = String(output[r])
+        guard let q1 = matched.firstIndex(of: "\""), let q2 = matched.lastIndex(of: "\""), q1 < q2 else {
+            return ""
+        }
+        return String(matched[matched.index(after: q1)..<q2])
     }
 
     // MARK: - 激活锁
@@ -138,22 +133,8 @@ enum ManagementService {
 
     static func runAll() -> [CheckResult] {
         var results: [CheckResult] = []
-        let scenario = DetectionScenario.current
-        // 企业监管锁是客观事实，不随场景降级；只是自有设备时换掉「不建议购买」的验机口吻
-        let mdmAdvice: String = {
-            if case .ownDevice = scenario {
-                return L("如果这是你自己单位配发、且你已知情的机器，属于正常管理状态；否则请向单位 IT 确认这台设备的监管归属。", "If this Mac was issued by your own organization and you’re aware of it, this is expected; otherwise check with your IT department about the supervision ownership.")
-            }
-            return L("强烈不建议购买。", "Strongly not recommended.")
-        }()
-        let mdmAdviceDetailed: String = {
-            if case .ownDevice = scenario {
-                return L("如果这是你自己单位配发、且你已知情的机器，属于正常管理状态；否则请向单位 IT 确认这台设备的监管归属。", "If this Mac was issued by your own organization and you’re aware of it, this is expected; otherwise check with your IT department about the supervision ownership.")
-            }
-            return L("强烈不建议购买，除非卖家能提供从原单位解绑的证明。", "Strongly not recommended unless the seller can prove it has been released by the original organization.")
-        }()
 
-        // MDM
+        // MDM 监管是客观事实，与账号归属无关，始终独立报警。
         let mdm = mdmEnrollmentStatus()
         let profiles = installedConfigurationProfilesSummary()
         var mdmDetails: [String: String] = [
@@ -188,8 +169,8 @@ enum ManagementService {
                     + clues.joined(separator: L("；", "; ")),
                 rawDetails: mdmDetails,
                 isRedFlagHeadline: L(
-                    "⛔ 这台机器表面显示「未监管」，但发现了绕过 MDM 的痕迹（\(clues.joined(separator: "、"))）。这通常意味着它属于某个企业/学校、仍在 Apple 的设备注册名单里，只是被脚本临时挡住了。一旦抹掉重装、升级系统或 hosts 被还原，就会被重新锁回原单位的管理。\(mdmAdvice)",
-                    "⛔ This Mac looks unsupervised, but there are signs that MDM was bypassed (\(clues.joined(separator: "; "))). This usually means it still belongs to a company or school and remains in Apple's device-enrollment program — the enrollment is only being blocked by a script. Erasing, reinstalling or updating macOS, or restoring the hosts file, will put it back under the organization's management. \(mdmAdvice)"
+                    "⛔ 这台机器表面显示「未监管」，但发现了绕过 MDM 的痕迹（\(clues.joined(separator: "、"))）。这通常意味着它属于某个企业/学校、仍在 Apple 的设备注册名单里，只是被脚本临时挡住了。一旦抹掉重装、升级系统或 hosts 被还原，就会被重新锁回原单位的管理。请向单位 IT 确认这台设备的监管归属，或要求卖家提供从原单位解绑的证明。",
+                    "⛔ This Mac looks unsupervised, but there are signs that MDM was bypassed (\(clues.joined(separator: "; "))). This usually means it still belongs to a company or school and remains in Apple's device-enrollment program — the enrollment is only being blocked by a script. Erasing, reinstalling or updating macOS, or restoring the hosts file, will put it back under the organization's management. Check with your IT department, or ask the seller for proof it was released by the original organization."
                 )
             ))
         } else if mdm.mdmEnrolled == true {
@@ -199,7 +180,7 @@ enum ManagementService {
                 status: .redFlag,
                 summary: L("此机已被 MDM（移动设备管理）监管", "This Mac is under MDM (mobile device management) supervision"),
                 rawDetails: mdmDetails,
-                isRedFlagHeadline: L("⛔ 此机正被企业/学校的 MDM 系统监管，对方可以远程施加限制、甚至远程抹除数据，重装系统通常也无法解除（尤其是 DEP 自动注册的情况）。\(mdmAdviceDetailed)", "⛔ This Mac is managed by a company or school MDM system. They can restrict it remotely or even erase it, and reinstalling macOS usually won’t remove this (especially with DEP auto-enrollment). \(mdmAdviceDetailed)")
+                isRedFlagHeadline: L("⛔ 此机正被企业/学校的 MDM 系统监管，对方可以远程施加限制、甚至远程抹除数据，重装系统通常也无法解除（尤其是 DEP 自动注册的情况）。请向单位 IT 确认归属，或要求卖家提供从原单位解绑的证明。", "⛔ This Mac is managed by a company or school MDM system. They can restrict it remotely or even erase it, and reinstalling macOS usually won’t remove this (especially with DEP auto-enrollment). Check with your IT department, or ask the seller for proof it was released by the original organization.")
             ))
         } else if mdm.enrolledViaDEP == true {
             results.append(CheckResult(
@@ -223,63 +204,98 @@ enum ManagementService {
                 id: "management.mdm",
                 title: L("MDM 设备监管", "MDM Supervision"),
                 status: .pass,
-                summary: L("未检测到 MDM 监管，可以放心购买", "No MDM supervision found; safe to buy on this point"),
+                summary: L("未检测到 MDM 监管", "No MDM supervision found"),
                 rawDetails: mdmDetails
             ))
         }
 
-        // Apple ID（二手验机：未退出是过户风险；自有设备：登录自己的账号是正常使用）
-        let signedIn = isICloudAccountSignedIn()
+        // Apple ID：显示账号，问用户"是不是你的"，答案按账号记忆。
+        let account = signedInAppleID()
         let appleIDResult: CheckResult
-        if case .ownDevice = scenario {
-            appleIDResult = CheckResult(
-                id: "management.appleID",
-                title: L("Apple ID 登录状态", "Apple ID Sign-in"),
-                status: .pass,
-                summary: signedIn
-                    ? L("已登录 Apple ID —— 自有设备的正常使用状态", "Apple ID signed in — expected on a device you own")
-                    : L("未检测到已登录的 Apple ID", "No Apple ID is signed in"),
-                rawDetails: [L("iCloud 账户", "iCloud account"): signedIn ? L("已登录", "Signed in") : L("未登录", "Not signed in")]
-            )
+        if let account = account {
+            let answer = AccountOwnership.answer(for: account)
+            var details = [L("当前登录账号", "Signed-in account"): account]
+            switch answer {
+            case .some(true):
+                appleIDResult = CheckResult(
+                    id: "management.appleID",
+                    title: L("Apple ID 登录状态", "Apple ID Sign-in"),
+                    status: .pass,
+                    summary: L("已登录 \(account) —— 已确认是你自己的账号，忽略此项", "Signed in as \(account) — confirmed as yours, ignoring this item"),
+                    rawDetails: details
+                )
+            case .some(false):
+                details[L("你的确认", "Your answer")] = L("不是我的账号", "Not my account")
+                appleIDResult = CheckResult(
+                    id: "management.appleID",
+                    title: L("Apple ID 登录状态", "Apple ID Sign-in"),
+                    status: .redFlag,
+                    summary: L("已登录 \(account) —— 已确认不是你的账号", "Signed in as \(account) — confirmed not yours"),
+                    rawDetails: details,
+                    isRedFlagHeadline: L("⛔ 本机登录着 \(account)，而你确认这不是你的账号。这说明原机主没有退出登录——过户前必须让对方在「系统设置 > 用户」里退出 Apple ID，否则你无法正常使用 iCloud、App Store 等服务，机器也可能被远程锁定。", "⛔ \(account) is signed in and you confirmed it isn’t yours. The previous owner never signed out. Have them sign out in System Settings before the handover, or you won’t be able to use iCloud / the App Store and the Mac may be locked remotely.")
+                )
+            case nil:
+                appleIDResult = CheckResult(
+                    id: "management.appleID",
+                    title: L("Apple ID 登录状态", "Apple ID Sign-in"),
+                    status: .warning,
+                    summary: L("检测到已登录账号 \(account) —— 请确认这是不是你的账号", "Signed in as \(account) — please confirm whether this is your account"),
+                    rawDetails: details,
+                    needsAccountConfirmation: true,
+                    accountID: account
+                )
+            }
         } else {
             appleIDResult = CheckResult(
                 id: "management.appleID",
                 title: L("Apple ID 登录状态", "Apple ID Sign-in"),
-                status: signedIn ? .warning : .pass,
-                summary: signedIn ? L("检测到仍有 Apple ID 登录在本机，交易前必须确认已退出", "An Apple ID is still signed in on this Mac; make sure it’s signed out before buying") : L("未检测到已登录的 Apple ID", "No Apple ID is signed in"),
-                rawDetails: [L("iCloud 账户", "iCloud account"): signedIn ? L("已登录", "Signed in") : L("未登录", "Not signed in")],
-                isRedFlagHeadline: signedIn
-                    ? L("⚠️ 本机仍登录着一个 Apple ID。如果这不是你自己的账号，说明原机主没有退出登录——过户前必须让对方在「系统设置 > 用户」里退出 Apple ID，否则你无法正常使用 iCloud、App Store 等服务。", "⚠️ An Apple ID is still signed in on this Mac. If it isn’t yours, the previous owner never signed out. Have them sign out of their Apple ID in System Settings before the handover, or you won’t be able to use iCloud, the App Store and other services properly.")
-                    : nil
+                status: .pass,
+                summary: L("未检测到已登录的 Apple ID", "No Apple ID is signed in"),
+                rawDetails: [L("iCloud 账户", "iCloud account"): L("未登录或账号读取失败", "Not signed in or account unreadable")]
             )
         }
         results.append(appleIDResult)
 
-        // 激活锁（二手验机：开启是重大风险；自有设备：开启是正常防盗保护）
+        // 激活锁：与账号确认联动；未确认前不报警，只提示先回答上面的账号问题。
         let lockStatus = activationLockStatus()
         let isLocked = lockStatus.lowercased().contains("enabled")
         if !lockStatus.isEmpty {
             let lockResult: CheckResult
-            if case .ownDevice = scenario {
+            let sharedDetails = [L("激活锁原始状态", "Activation Lock raw status"): lockStatus]
+            let accountOwned = account.flatMap { AccountOwnership.answer(for: $0) }
+            if isLocked && accountOwned == .some(true) {
                 lockResult = CheckResult(
                     id: "management.activationLock",
                     title: L("查找我的 Mac / 激活锁", "Find My Mac / Activation Lock"),
                     status: .pass,
-                    summary: isLocked
-                        ? L("查找我的 Mac 已开启 —— 自有设备正常的防盗保护", "Find My Mac is on — normal theft protection on your own Mac")
-                        : L("激活锁已关闭", "Activation Lock is off"),
-                    rawDetails: [L("激活锁原始状态", "Activation Lock raw status"): lockStatus]
+                    summary: L("查找我的 Mac 已开启 —— 已确认是你自己的账号，属正常防盗保护", "Find My Mac is on — your confirmed account, normal theft protection"),
+                    rawDetails: sharedDetails
+                )
+            } else if isLocked && accountOwned == .some(false) {
+                lockResult = CheckResult(
+                    id: "management.activationLock",
+                    title: L("查找我的 Mac / 激活锁", "Find My Mac / Activation Lock"),
+                    status: .redFlag,
+                    summary: L("激活锁开启，且账号不是你的", "Activation Lock is on and the account isn’t yours"),
+                    rawDetails: sharedDetails,
+                    isRedFlagHeadline: L("⛔ 此机的激活锁（查找我的 Mac）仍处于开启状态，且登录账号不是你的。卖家必须当场用自己的 Apple ID 密码关闭并退出，否则这台机器有很大风险被锁定无法使用，切勿付款。", "⛔ Activation Lock is still on and the signed-in account isn’t yours. The seller must turn it off and sign out on the spot, or this Mac may be locked and unusable. Do not pay.")
+                )
+            } else if isLocked {
+                // 账号还没确认：先提示，不直接报警
+                lockResult = CheckResult(
+                    id: "management.activationLock",
+                    title: L("查找我的 Mac / 激活锁", "Find My Mac / Activation Lock"),
+                    status: .warning,
+                    summary: L("激活锁已开启 —— 请先确认上面的账号是不是你的", "Activation Lock is on — first confirm whether the account above is yours"),
+                    rawDetails: sharedDetails
                 )
             } else {
                 lockResult = CheckResult(
                     id: "management.activationLock",
                     title: L("查找我的 Mac / 激活锁", "Find My Mac / Activation Lock"),
-                    status: isLocked ? .redFlag : .pass,
-                    summary: isLocked ? L("激活锁处于开启状态", "Activation Lock is on") : L("激活锁已关闭，可以正常使用", "Activation Lock is off; the Mac can be used normally"),
-                    rawDetails: [L("激活锁原始状态", "Activation Lock raw status"): lockStatus],
-                    isRedFlagHeadline: isLocked
-                        ? L("⛔ 此机的激活锁（查找我的 Mac）仍处于开启状态。如果卖家无法当场用自己的 Apple ID 密码关闭，这台机器有很大风险被锁定无法使用，切勿付款。", "⛔ Activation Lock (Find My Mac) is still on. If the seller can’t turn it off on the spot with their Apple ID password, this Mac is at serious risk of being locked and unusable. Do not pay.")
-                        : nil
+                    status: .pass,
+                    summary: L("激活锁已关闭", "Activation Lock is off"),
+                    rawDetails: sharedDetails
                 )
             }
             results.append(lockResult)

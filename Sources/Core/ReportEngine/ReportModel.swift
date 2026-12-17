@@ -27,6 +27,8 @@ struct CheckResult: Identifiable, Codable, Sendable {
     let summary: String              // 一句人话结论，如 "循环次数 47 次，约等于轻度使用 3 个月"
     var rawDetails: [String: String] = [:]   // 专业详情折叠区：原始键值
     var isRedFlagHeadline: String? = nil      // 非空时会被提升到报告顶部红旗区，用大白话完整解释后果
+    var needsAccountConfirmation = false      // 需用户回答"是不是你的账号"，UI 渲染确认按钮
+    var accountID: String? = nil              // 待确认的账号（邮箱）
 
     init(
         id: String,
@@ -34,7 +36,9 @@ struct CheckResult: Identifiable, Codable, Sendable {
         status: CheckStatus,
         summary: String,
         rawDetails: [String: String] = [:],
-        isRedFlagHeadline: String? = nil
+        isRedFlagHeadline: String? = nil,
+        needsAccountConfirmation: Bool = false,
+        accountID: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -42,6 +46,25 @@ struct CheckResult: Identifiable, Codable, Sendable {
         self.summary = summary
         self.rawDetails = rawDetails
         self.isRedFlagHeadline = isRedFlagHeadline
+        self.needsAccountConfirmation = needsAccountConfirmation
+        self.accountID = accountID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, status, summary, rawDetails, isRedFlagHeadline, needsAccountConfirmation, accountID
+    }
+
+    /// 兼容旧版本历史报告：新增的两个字段缺失时按默认值处理，避免整体解码失败。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        status = try c.decode(CheckStatus.self, forKey: .status)
+        summary = try c.decode(String.self, forKey: .summary)
+        rawDetails = try c.decodeIfPresent([String: String].self, forKey: .rawDetails) ?? [:]
+        isRedFlagHeadline = try c.decodeIfPresent(String.self, forKey: .isRedFlagHeadline)
+        needsAccountConfirmation = try c.decodeIfPresent(Bool.self, forKey: .needsAccountConfirmation) ?? false
+        accountID = try c.decodeIfPresent(String.self, forKey: .accountID)
     }
 }
 

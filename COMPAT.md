@@ -18,8 +18,8 @@
 
 ## 本 fork 的判定修正（相对上游）
 
-- **电池健康度来源**：上游用 `AppleRawMaxCapacity / DesignCapacity` 的原始比值，长期插电且开启「优化电池充电」时该原始读数会随电量/温度漂移，且 Apple Silicon 上 `MaxCapacity` 实为「充电上限」（常被限在 80%）而非健康度，会被误当 100%。现改为优先取 `system_profiler SPPowerDataType` 的 `Maximum Capacity`（与系统设置一致），再退到 `NominalChargeCapacity / DesignCapacity`，最后才用原始值并标注为参考；兼容 macOS 27 的 `BatteryData` 嵌套字段布局。
-- **检测场景**：新增 `DetectionScenario`（二手验机 / 自有设备自检，存 `UserDefaults`，默认二手验机）。自有设备场景下 Apple ID 登录与激活锁开启降为正常提示，二手验机场景维持原有红旗判定；企业 MDM 监管两种场景都保持红旗，仅调整文案口吻。切换场景自动重扫。
+- **电池健康度来源**：上游用 `AppleRawMaxCapacity / DesignCapacity` 的原始比值，长期插电且开启「优化电池充电」时该原始读数会随电量/温度漂移，且 Apple Silicon 上 `MaxCapacity` 实为「充电上限」（常被限在 80%）而非健康度，会被误当 100%。现改为优先取 `system_profiler SPPowerDataType -json` 的稳定英文键 `sppower_battery_health_maximum_capacity`（与系统设置一致，不受语言/管道影响），纯文本 `Maximum Capacity:` 作兜底，再退到 `NominalChargeCapacity / DesignCapacity`，最后才用原始值并标注为参考；兼容 macOS 27 的 `BatteryData` 嵌套字段布局。系统报告值直接显示在健康度摘要里。
+- **账号归属判定**：不做预设场景。检测到 Apple ID 登录后显示具体账号并询问「是不是你的账号」，选择按账号存 `UserDefaults`：是自己的则 Apple ID 与激活锁均降为正常提示（不再报异常），不是自己的才作为红旗报警；未回答前只作黄色提示不报警（避免误报）。企业 MDM 监管与账号无关，始终独立报警。
 
 ## 验证
 
