@@ -108,12 +108,17 @@ enum ManagementService {
 
     // MARK: - Apple ID / 查找我的 Mac
 
-    /// 读出当前登录的 Apple ID 账号（邮箱）。读不到返回 nil（未登录或无法解析）。
-    private static func signedInAppleID() -> String? {
-        let output = ShellRunner.run("/usr/bin/defaults", ["read", "MobileMeAccounts", "Accounts"])
-        // defaults 输出形如：AccountID = "hfgang@gmail.com";
+    /// 读到的 Apple ID 登录信息。account 既是显示文案，也是归属记忆的稳定 key。
+    private struct AppleIDSignIn {
+        let account: String
+        var details: [String: String]
+    }
+
+    /// 从 defaults 输出里解析邮箱；返回 "" 表示有账号字段但读不出具体地址。
+    private static func parseAccountID(from output: String) -> String? {
+        // 输出形如：AccountID = "hfgang@gmail.com";
         guard let r = output.range(of: #"AccountID\s*=\s*"[^"]+""#, options: .regularExpression) else {
-            return output.contains("AccountID") ? "" : nil // 有字段但解析不出，用空串代表"已登录但账号未知"
+            return output.contains("AccountID") ? "" : nil
         }
         let matched = String(output[r])
         guard let q1 = matched.firstIndex(of: "\""), let q2 = matched.lastIndex(of: "\""), q1 < q2 else {
@@ -122,17 +127,80 @@ enum ManagementService {
         return String(matched[matched.index(after: q1)..<q2])
     }
 
-    /// 区分「系统里根本没有账号」和「有账号字段但没解析出来」，避免把读取失败误当未登录。
-    private static func appleIDStoreDescription() -> String {
-        let storePath = NSHomeDirectory() + "/Library/Preferences/MobileMeAccounts.plist"
-        guard FileManager.default.fileExists(atPath: storePath) else {
-            return L("未找到系统账号配置文件（通常表示未登录）", "No system account store file (usually means not signed in)")
+    /// 读出当前登录的 Apple ID。
+    ///
+    /// macOS 不同版本把账号放在不同位置：老版本在 `MobileMeAccounts.plist`（能拿到邮箱），
+    /// 新版本邮箱存进受系统保护的账号库，第三方应用读不到，但 iCloud 的旁证仍在。
+    /// 因此先看能否拿邮箱；拿不到时用不依赖「完全磁盘访问权限」的信号判断已登录，
+    /// 并用账号缓存里的 DSID 作为稳定标识——否则 Mac mini/Studio 上会误报「未登录」。
+    private static func signedInAppleID() -> AppleIDSignIn? {
+        // 1) 老位置：能拿到邮箱时保持原行为，记忆 key 就是邮箱，兼容历史答案。
+        let output = ShellRunner.run("/usr/bin/defaults", ["read", "MobileMeAccounts", "Accounts"])
+        if let email = parseAccountID(from: output), !email.isEmpty {
+            return AppleIDSignIn(
+                account: email,
+                details: [
+                    L("当前登录账号", "Signed-in account"): email,
+                    L("账号来源", "Account source"): L("系统账号配置", "System account store")
+                ]
+            )
         }
+
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        var details: [String: String] = [:]
+        var confirmedSignIn = false
+
+        // 2) 登录后系统会生成以 DSID 命名的账号缓存文件（不要求完全磁盘访问权限）。
+        let iCloudAccounts = home + "/Library/Application Support/iCloud/Accounts"
+        var dsid: String?
+        if let files = try? fm.contentsOfDirectory(atPath: iCloudAccounts), !files.isEmpty {
+            confirmedSignIn = true
+            dsid = files.sorted().first
+            details[L("iCloud 账号缓存", "iCloud account cache")] =
+                L("已登录（账号标识 \(dsid!)）", "Signed in (account ID \(dsid!))")
+        }
+
+        // 3) 系统本地用户记录会关联一个 Apple ID 伪用户，只取 RecordName，避免读大对象。
+        let userRecord = ShellRunner.run("/usr/bin/dscl", [".", "-read", "/Users/" + NSUserName(), "RecordName"])
+        if userRecord.contains("com.apple.idms.appleid.prd.") {
+            confirmedSignIn = true
+            details[L("系统用户关联", "System user link")] = L("已关联 Apple ID", "Linked to an Apple ID")
+        }
+
+        // 4) iCloud Drive 容器目录只作旁证：退出登录后可能残留，不单独判定。
+        let mobileDocs = home + "/Library/Mobile Documents"
+        if let items = try? fm.contentsOfDirectory(atPath: mobileDocs) {
+            let containers = items.filter { $0.hasPrefix("iCloud~") }
+            if !containers.isEmpty {
+                details[L("iCloud Drive 数据", "iCloud Drive data")] =
+                    L("检测到 \(containers.count) 个 iCloud 应用数据目录", "\(containers.count) iCloud app data folders found")
+            }
+        }
+
+        guard confirmedSignIn else { return nil }
+
+        // 邮箱被系统保护时，用 DSID 生成稳定且可区分账号切换的标识。
+        let label: String
+        if let dsid = dsid {
+            label = L("iCloud 账号（标识 \(dsid)）", "iCloud account (ID \(dsid))")
+        } else {
+            label = L("本机 iCloud 账号", "This Mac's iCloud account")
+        }
+        details[L("说明", "Note")] = L(
+            "macOS 把 Apple ID 邮箱存在受保护的系统账号库中，第三方应用无法读取；这里通过 iCloud 账号缓存和系统用户关联确认登录状态。邮箱请到「系统设置 > 用户与群组」查看。",
+            "macOS keeps the Apple ID address in a protected account store that third-party apps can't read. Sign-in is confirmed from the iCloud account cache and system user link. Check System Settings > Users & Groups for the address."
+        )
+        return AppleIDSignIn(account: label, details: details)
+    }
+
+    /// 未登录时的诊断说明，避免把读取受限误说成"机器有问题"。
+    private static func appleIDStoreDescription() -> String {
         let output = ShellRunner.run("/usr/bin/defaults", ["read", "MobileMeAccounts", "Accounts"])
         if output.contains("AccountID") {
             return L("检测到账号字段但无法读出账号，请到「系统设置 > 用户与群组」确认", "Account field found but couldn’t be read; check System Settings > Users & Groups")
         }
-        return L("系统账号为空（未登录 Apple ID）", "System account store is empty (not signed in)")
+        return L("系统账号配置为空，且未发现 iCloud 账号缓存或系统用户关联（未登录 Apple ID）", "No account in the system store, and no iCloud cache or system user link found (not signed in)")
     }
 
     // MARK: - 激活锁
@@ -223,11 +291,13 @@ enum ManagementService {
         }
 
         // Apple ID：显示账号，问用户"是不是你的"，答案按账号记忆。
-        let account = signedInAppleID()
+        let signIn = signedInAppleID()
+        let account = signIn?.account
         let appleIDResult: CheckResult
-        if let account = account, !account.isEmpty {
+        if let signIn = signIn {
+            let account = signIn.account
             let answer = AccountOwnership.answer(for: account)
-            var details = [L("当前登录账号", "Signed-in account"): account]
+            var details = signIn.details
             switch answer {
             case .some(true):
                 appleIDResult = CheckResult(
@@ -258,15 +328,6 @@ enum ManagementService {
                     accountID: account
                 )
             }
-        } else if account != nil {
-            // 读到了账号字段但解析不出邮箱：不能当成"没登录"，提示用户手动确认
-            appleIDResult = CheckResult(
-                id: "management.appleID",
-                title: L("Apple ID 登录状态", "Apple ID Sign-in"),
-                status: .warning,
-                summary: L("检测到账号字段，但无法读出具体账号，请手动确认", "An account field exists but the address couldn’t be read; please check manually"),
-                rawDetails: [L("账号配置状态", "Account store status"): appleIDStoreDescription()]
-            )
         } else {
             appleIDResult = CheckResult(
                 id: "management.appleID",
