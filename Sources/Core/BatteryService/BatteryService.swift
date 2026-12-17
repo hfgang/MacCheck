@@ -43,6 +43,17 @@ enum BatteryService {
         return Double(raw) / 100.0
     }
 
+    /// Mac mini / Mac Studio 也会注册一个 AppleSmartBattery 服务，但 BatteryInstalled=No、
+    /// 所有容量字段为 0。只判断属性字典非空会把台式机误报成「循环 0 次」。
+    private static func hasBattery(_ props: [String: Any]) -> Bool {
+        if let installed = props["BatteryInstalled"] as? Bool { return installed }
+        if let installed = props["BatteryInstalled"] as? String {
+            return installed.lowercased() == "yes" || installed == "1"
+        }
+        if let packs = intValue("BatteryPackCount", from: props), packs > 0 { return true }
+        return (intValue("DesignCapacity", from: props) ?? 0) > 0 || (intValue("CycleCount", from: props) ?? 0) > 0
+    }
+
     /// 第二来源：直接解析 `ioreg` 命令行文本输出中的 CycleCount，走独立的数据管道。
     private static func ioregCycleCount() -> Int? {
         let output = ShellRunner.run("/usr/sbin/ioreg", ["-rd1", "-c", "AppleSmartBattery"])
@@ -80,13 +91,28 @@ enum BatteryService {
 
     static func runAll() -> [CheckResult] {
         let props = ioKitProperties()
-        guard !props.isEmpty else {
-            return [CheckResult(
-                id: "battery.health",
-                title: L("电池健康", "Battery"),
-                status: .unsupported,
-                summary: L("未检测到电池（可能是 Mac mini / Mac Studio / Mac Pro 台式机，无需关注此项）", "No battery found (likely a desktop such as Mac mini, Mac Studio or Mac Pro, so nothing to check here)")
-            )]
+        guard hasBattery(props) else {
+            // 台式机没有电池：两项统一显示「无」，状态 unsupported，报告评分会跳过
+            let noneSummary = L("无电池（台式机）", "No battery (desktop Mac)")
+            let model = ShellRunner.run("/usr/sbin/sysctl", ["-n", "hw.model"])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let details: [String: String] = model.isEmpty ? [:] : [L("机型标识", "Model identifier"): model]
+            return [
+                CheckResult(
+                    id: "battery.cycleCount",
+                    title: L("电池循环次数", "Battery cycle count"),
+                    status: .unsupported,
+                    summary: noneSummary,
+                    rawDetails: details
+                ),
+                CheckResult(
+                    id: "battery.health",
+                    title: L("电池健康", "Battery health"),
+                    status: .unsupported,
+                    summary: noneSummary,
+                    rawDetails: details
+                )
+            ]
         }
 
         var results: [CheckResult] = []

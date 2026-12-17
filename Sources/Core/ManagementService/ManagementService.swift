@@ -122,6 +122,19 @@ enum ManagementService {
         return String(matched[matched.index(after: q1)..<q2])
     }
 
+    /// 区分「系统里根本没有账号」和「有账号字段但没解析出来」，避免把读取失败误当未登录。
+    private static func appleIDStoreDescription() -> String {
+        let storePath = NSHomeDirectory() + "/Library/Preferences/MobileMeAccounts.plist"
+        guard FileManager.default.fileExists(atPath: storePath) else {
+            return L("未找到系统账号配置文件（通常表示未登录）", "No system account store file (usually means not signed in)")
+        }
+        let output = ShellRunner.run("/usr/bin/defaults", ["read", "MobileMeAccounts", "Accounts"])
+        if output.contains("AccountID") {
+            return L("检测到账号字段但无法读出账号，请到「系统设置 > 用户与群组」确认", "Account field found but couldn’t be read; check System Settings > Users & Groups")
+        }
+        return L("系统账号为空（未登录 Apple ID）", "System account store is empty (not signed in)")
+    }
+
     // MARK: - 激活锁
 
     private static func activationLockStatus() -> String {
@@ -212,7 +225,7 @@ enum ManagementService {
         // Apple ID：显示账号，问用户"是不是你的"，答案按账号记忆。
         let account = signedInAppleID()
         let appleIDResult: CheckResult
-        if let account = account {
+        if let account = account, !account.isEmpty {
             let answer = AccountOwnership.answer(for: account)
             var details = [L("当前登录账号", "Signed-in account"): account]
             switch answer {
@@ -245,13 +258,22 @@ enum ManagementService {
                     accountID: account
                 )
             }
+        } else if account != nil {
+            // 读到了账号字段但解析不出邮箱：不能当成"没登录"，提示用户手动确认
+            appleIDResult = CheckResult(
+                id: "management.appleID",
+                title: L("Apple ID 登录状态", "Apple ID Sign-in"),
+                status: .warning,
+                summary: L("检测到账号字段，但无法读出具体账号，请手动确认", "An account field exists but the address couldn’t be read; please check manually"),
+                rawDetails: [L("账号配置状态", "Account store status"): appleIDStoreDescription()]
+            )
         } else {
             appleIDResult = CheckResult(
                 id: "management.appleID",
                 title: L("Apple ID 登录状态", "Apple ID Sign-in"),
                 status: .pass,
-                summary: L("未检测到已登录的 Apple ID", "No Apple ID is signed in"),
-                rawDetails: [L("iCloud 账户", "iCloud account"): L("未登录或账号读取失败", "Not signed in or account unreadable")]
+                summary: L("未登录 Apple ID", "No Apple ID signed in"),
+                rawDetails: [L("iCloud 账户", "iCloud account"): appleIDStoreDescription()]
             )
         }
         results.append(appleIDResult)
