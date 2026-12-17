@@ -265,16 +265,17 @@ struct CategoryDetailView: View {
                 }
             }
             if result.needsAccountConfirmation, let account = result.accountID {
-                accountConfirmationBar(account: account)
+                accountConfirmationBar(account: account, display: result.accountDisplay)
             }
         }
     }
 
     /// 检测到 Apple ID 后请用户确认归属：是自己的就忽略，不是才报警。答案按账号记忆。
-    private func accountConfirmationBar(account: String) -> some View {
+    private func accountConfirmationBar(account: String, display: String?) -> some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             DS.Divider()
-            Text(L("这个 Apple ID 是你自己的吗？", "Is this Apple ID yours?"))
+            Text(display.map { L("这个 Apple ID（\($0)）是你自己的吗？", "Is this Apple ID (\($0)) yours?") }
+                ?? L("你是否在这台 Mac 上登录了自己的 Apple 账号？", "Have you signed in to your own Apple account on this Mac?"))
                 .font(DS.Font.bodyEmphasis)
             Text(L("如果是你自己的账号，选「是」后本项目将不再提示；如果不是，说明机器可能还没过户，会作为重点问题提示。你的选择会记住，之后不再重复询问。",
                    "If it's your own account, choose Yes and this item will be ignored. If not, the Mac may not have been handed over properly and will be flagged. Your answer is remembered."))

@@ -64,9 +64,16 @@ struct RootView: View {
     private func presentAccountConfirmationDialog(_ prompt: AccountConfirmationPrompt) {
         let alert = NSAlert()
         alert.messageText = L("确认 Apple ID 归属", "Confirm Apple ID ownership")
-        alert.informativeText = L(
-            "检测到本机登录了 \(prompt.account)。\n\n这是你自己的账号吗？选「是我的账号」后不再提示；选「不是我的账号」会作为重点问题提示。选择会记住，不上传。",
-            "This Mac is signed in to \(prompt.account).\n\nIs this your own account? Choose Yes to ignore it from now on, or No to flag it as a major issue. Your answer stays on this Mac."
+        // 邮箱可读就显示账号；读不到则不展示任何未知标识，只问"是不是你登录的"。
+        let lede: String
+        if let display = prompt.display {
+            lede = L("检测到本机登录了 \(display)。", "This Mac is signed in to \(display).")
+        } else {
+            lede = L("检测到本机登录了一个 Apple 账号。", "An Apple account is signed in on this Mac.")
+        }
+        alert.informativeText = lede + L(
+            "\n\n这是你自己的账号吗？选「是我的账号」后不再提示；选「不是我的账号」会作为重点问题提示。选择会记住，不上传。",
+            "\n\nIs this your own account? Choose Yes to ignore it from now on, or No to flag it as a major issue. Your answer stays on this Mac."
         )
         alert.alertStyle = .warning
 

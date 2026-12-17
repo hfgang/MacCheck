@@ -109,7 +109,8 @@ enum FullscreenTest: Identifiable {
 
 /// 待用户确认归属的 Apple ID。作为 alert 的 item，扫描完成即自动弹出。
 struct AccountConfirmationPrompt: Identifiable {
-    let account: String
+    let account: String        // 内部稳定 key，用于记忆归属，不展示
+    let display: String?       // 可读邮箱；nil 时用模糊问法，不提账号
     var id: String { account }
 }
 
@@ -169,7 +170,7 @@ final class AppModel: ObservableObject {
               AccountOwnership.answer(for: account) == nil,
               !promptedAccounts.contains(account) else { return }
         promptedAccounts.insert(account)
-        pendingAccountConfirmation = AccountConfirmationPrompt(account: account)
+        pendingAccountConfirmation = AccountConfirmationPrompt(account: account, display: result.accountDisplay)
     }
 
     /// 概览页/详情页的「立即确认」入口：主动重新唤起弹窗（不受自动弹一次的限制）。
@@ -178,7 +179,7 @@ final class AppModel: ObservableObject {
               result.needsAccountConfirmation,
               let account = result.accountID, !account.isEmpty,
               AccountOwnership.answer(for: account) == nil else { return }
-        pendingAccountConfirmation = AccountConfirmationPrompt(account: account)
+        pendingAccountConfirmation = AccountConfirmationPrompt(account: account, display: result.accountDisplay)
     }
 
     /// 用户回答"这个 Apple ID 是不是你的账号"，记忆答案后重扫，让判定即时生效。

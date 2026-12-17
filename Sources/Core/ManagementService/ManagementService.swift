@@ -108,9 +108,12 @@ enum ManagementService {
 
     // MARK: - Apple ID / 查找我的 Mac
 
-    /// 读到的 Apple ID 登录信息。account 既是显示文案，也是归属记忆的稳定 key。
+    /// 读到的 Apple ID 登录信息。
+    /// - key：归属记忆用的稳定标识（邮箱，或邮箱不可读时的 DSID）。只在内部使用，绝不展示。
+    /// - display：给人看的账号名。邮箱不可读时为 nil，界面改用「你是不是在本机登录了自己的账号」模糊问法。
     private struct AppleIDSignIn {
-        let account: String
+        let key: String
+        let display: String?
         var details: [String: String]
     }
 
@@ -138,7 +141,8 @@ enum ManagementService {
         let output = ShellRunner.run("/usr/bin/defaults", ["read", "MobileMeAccounts", "Accounts"])
         if let email = parseAccountID(from: output), !email.isEmpty {
             return AppleIDSignIn(
-                account: email,
+                key: email,
+                display: email,
                 details: [
                     L("当前登录账号", "Signed-in account"): email,
                     L("账号来源", "Account source"): L("系统账号配置", "System account store")
@@ -157,8 +161,7 @@ enum ManagementService {
         if let files = try? fm.contentsOfDirectory(atPath: iCloudAccounts), !files.isEmpty {
             confirmedSignIn = true
             dsid = files.sorted().first
-            details[L("iCloud 账号缓存", "iCloud account cache")] =
-                L("已登录（账号标识 \(dsid!)）", "Signed in (account ID \(dsid!))")
+            details[L("iCloud 账号缓存", "iCloud account cache")] = L("已检测到", "Detected")
         }
 
         // 3) 系统本地用户记录会关联一个 Apple ID 伪用户，只取 RecordName，避免读大对象。
@@ -180,18 +183,19 @@ enum ManagementService {
 
         guard confirmedSignIn else { return nil }
 
-        // 邮箱被系统保护时，用 DSID 生成稳定且可区分账号切换的标识。
-        let label: String
+        // 邮箱被系统保护时：内部用 DSID 作稳定 key（区分账号切换），但 display 置 nil，
+        // 界面不展示这串用户看不懂的数字，只问「是不是你自己的账号」。
+        let key: String
         if let dsid = dsid {
-            label = L("iCloud 账号（标识 \(dsid)）", "iCloud account (ID \(dsid))")
+            key = "icloud-dsid:\(dsid)"
         } else {
-            label = L("本机 iCloud 账号", "This Mac's iCloud account")
+            key = "icloud-local-account"
         }
-        details[L("说明", "Note")] = L(
-            "macOS 把 Apple ID 邮箱存在受保护的系统账号库中，第三方应用无法读取；这里通过 iCloud 账号缓存和系统用户关联确认登录状态。邮箱请到「系统设置 > 用户与群组」查看。",
-            "macOS keeps the Apple ID address in a protected account store that third-party apps can't read. Sign-in is confirmed from the iCloud account cache and system user link. Check System Settings > Users & Groups for the address."
+        details[L("邮箱读取", "Email address")] = L(
+            "macOS 把邮箱存在受保护的系统账号库中，第三方应用读不到；登录状态由 iCloud 账号缓存与系统用户关联确认。邮箱请到「系统设置 > 用户与群组」查看。",
+            "macOS keeps the email in a protected account store that apps can't read. Sign-in is confirmed from the iCloud cache and system user link. See System Settings > Users & Groups for the address."
         )
-        return AppleIDSignIn(account: label, details: details)
+        return AppleIDSignIn(key: key, display: nil, details: details)
     }
 
     /// 未登录时的诊断说明，避免把读取受限误说成"机器有问题"。
@@ -290,21 +294,26 @@ enum ManagementService {
             ))
         }
 
-        // Apple ID：显示账号，问用户"是不是你的"，答案按账号记忆。
+        // Apple ID：问用户"是不是你的"，答案按内部稳定 key 记忆；文案只展示可读邮箱，读不到就不提账号。
         let signIn = signedInAppleID()
-        let account = signIn?.account
+        let account = signIn?.key
         let appleIDResult: CheckResult
         if let signIn = signIn {
-            let account = signIn.account
+            let account = signIn.key
+            let display = signIn.display
             let answer = AccountOwnership.answer(for: account)
             var details = signIn.details
+            // 邮箱读不到时不展示 DSID，用不含账号标识的模糊说法。
+            let subject = display.map { L("已登录 \($0)", "Signed in as \($0)") }
+                ?? L("检测到本机登录了 Apple 账号", "An Apple account is signed in on this Mac")
+            let who = display ?? L("一个 Apple 账号", "an Apple account")
             switch answer {
             case .some(true):
                 appleIDResult = CheckResult(
                     id: "management.appleID",
                     title: L("Apple ID 登录状态", "Apple ID Sign-in"),
                     status: .pass,
-                    summary: L("已登录 \(account) —— 已确认是你自己的账号，忽略此项", "Signed in as \(account) — confirmed as yours, ignoring this item"),
+                    summary: subject + L(" —— 已确认是你自己的账号，忽略此项", " — confirmed as yours, ignoring this item"),
                     rawDetails: details
                 )
             case .some(false):
@@ -313,19 +322,20 @@ enum ManagementService {
                     id: "management.appleID",
                     title: L("Apple ID 登录状态", "Apple ID Sign-in"),
                     status: .redFlag,
-                    summary: L("已登录 \(account) —— 已确认不是你的账号", "Signed in as \(account) — confirmed not yours"),
+                    summary: subject + L(" —— 已确认不是你的账号", " — confirmed not yours"),
                     rawDetails: details,
-                    isRedFlagHeadline: L("⛔ 本机登录着 \(account)，而你确认这不是你的账号。这说明原机主没有退出登录——过户前必须让对方在「系统设置 > 用户」里退出 Apple ID，否则你无法正常使用 iCloud、App Store 等服务，机器也可能被远程锁定。", "⛔ \(account) is signed in and you confirmed it isn’t yours. The previous owner never signed out. Have them sign out in System Settings before the handover, or you won’t be able to use iCloud / the App Store and the Mac may be locked remotely.")
+                    isRedFlagHeadline: L("⛔ 本机登录着 \(who)，而你确认这不是你的账号。这说明原机主没有退出登录——过户前必须让对方在「系统设置 > 用户」里退出 Apple ID，否则你无法正常使用 iCloud、App Store 等服务，机器也可能被远程锁定。", "⛔ \(who) is signed in and you confirmed it isn’t yours. The previous owner never signed out. Have them sign out in System Settings before the handover, or you won’t be able to use iCloud / the App Store and the Mac may be locked remotely.")
                 )
             case nil:
                 appleIDResult = CheckResult(
                     id: "management.appleID",
                     title: L("Apple ID 登录状态", "Apple ID Sign-in"),
                     status: .warning,
-                    summary: L("检测到已登录账号 \(account) —— 请确认这是不是你的账号", "Signed in as \(account) — please confirm whether this is your account"),
+                    summary: subject + L(" —— 请确认这是不是你的账号", " — please confirm whether this is your account"),
                     rawDetails: details,
                     needsAccountConfirmation: true,
-                    accountID: account
+                    accountID: account,
+                    accountDisplay: display
                 )
             }
         } else {

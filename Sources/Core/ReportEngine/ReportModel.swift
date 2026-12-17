@@ -28,7 +28,8 @@ struct CheckResult: Identifiable, Codable, Sendable {
     var rawDetails: [String: String] = [:]   // 专业详情折叠区：原始键值
     var isRedFlagHeadline: String? = nil      // 非空时会被提升到报告顶部红旗区，用大白话完整解释后果
     var needsAccountConfirmation = false      // 需用户回答"是不是你的账号"，UI 渲染确认按钮
-    var accountID: String? = nil              // 待确认的账号（邮箱）
+    var accountID: String? = nil              // 内部稳定 key（邮箱或 DSID），用于记忆归属，绝不直接展示
+    var accountDisplay: String? = nil         // 给人看的账号名；nil=邮箱读不到，UI 用模糊问法不提具体账号
 
     init(
         id: String,
@@ -38,7 +39,8 @@ struct CheckResult: Identifiable, Codable, Sendable {
         rawDetails: [String: String] = [:],
         isRedFlagHeadline: String? = nil,
         needsAccountConfirmation: Bool = false,
-        accountID: String? = nil
+        accountID: String? = nil,
+        accountDisplay: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -48,13 +50,14 @@ struct CheckResult: Identifiable, Codable, Sendable {
         self.isRedFlagHeadline = isRedFlagHeadline
         self.needsAccountConfirmation = needsAccountConfirmation
         self.accountID = accountID
+        self.accountDisplay = accountDisplay
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, status, summary, rawDetails, isRedFlagHeadline, needsAccountConfirmation, accountID
+        case id, title, status, summary, rawDetails, isRedFlagHeadline, needsAccountConfirmation, accountID, accountDisplay
     }
 
-    /// 兼容旧版本历史报告：新增的两个字段缺失时按默认值处理，避免整体解码失败。
+    /// 兼容旧版本历史报告：新增字段缺失时按默认值处理，避免整体解码失败。
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -65,6 +68,7 @@ struct CheckResult: Identifiable, Codable, Sendable {
         isRedFlagHeadline = try c.decodeIfPresent(String.self, forKey: .isRedFlagHeadline)
         needsAccountConfirmation = try c.decodeIfPresent(Bool.self, forKey: .needsAccountConfirmation) ?? false
         accountID = try c.decodeIfPresent(String.self, forKey: .accountID)
+        accountDisplay = try c.decodeIfPresent(String.self, forKey: .accountDisplay)
     }
 }
 
