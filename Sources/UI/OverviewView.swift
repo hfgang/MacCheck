@@ -92,7 +92,7 @@ struct OverviewView: View {
             Text("\(model.report.score)")
                 .font(.system(size: 40, weight: .heavy))
                 .foregroundStyle(scoreColor)
-                .contentTransition(.numericText())
+                // contentTransition(.numericText()) 是 macOS 13+，低版本省略动画不影响功能
             Text(L("综合评分", "Overall score")).font(DS.Font.caption).foregroundStyle(.secondary)
         }
     }

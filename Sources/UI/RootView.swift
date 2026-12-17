@@ -19,11 +19,12 @@ struct RootView: View {
         .environmentObject(model)
         .preferredColorScheme(preferredScheme)
         .task { await model.scanIfNeeded() }
-        .onChange(of: languageRawValue) {
+        // 单参数闭包是 macOS 12 的 onChange 签名；零参数会被解析成 macOS 14 版本
+        .onChange(of: languageRawValue) { _ in
             // 自动检测结果的文案是扫描时生成的，切换语言后重扫一遍
             Task { await model.rescan() }
         }
-        .onChange(of: model.fullscreenTest?.id) {
+        .onChange(of: model.fullscreenTest?.id) { _ in
             if let test = model.fullscreenTest {
                 let screen = NSApp.keyWindow?.screen ?? NSApp.mainWindow?.screen
                 FullscreenPresenter.present(fullscreenContent(test), on: screen)
