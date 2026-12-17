@@ -107,6 +107,12 @@ enum FullscreenTest: Identifiable {
     var id: String { self == .keyboard ? "keyboard" : "screen" }
 }
 
+/// 待用户确认归属的 Apple ID。作为 alert 的 item，扫描完成即自动弹出。
+struct AccountConfirmationPrompt: Identifiable {
+    let account: String
+    var id: String { account }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var selection: SidebarItem? = .overview
@@ -117,8 +123,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var testResults: [String: CheckResult] = [:]
     @Published var generatedAt = Date()
     @Published private(set) var history: [SavedReport] = HistoryStore.load()
+    /// 检测到未确认归属的 Apple ID 时自动弹出；用户可稍后处理，也可从概览页再次唤起。
+    @Published var pendingAccountConfirmation: AccountConfirmationPrompt?
 
     private var hasScanned = false
+    /// 同一个账号在当前 App 生命周期内只自动弹一次，避免重扫/切语言反复打扰。
+    private var promptedAccounts: Set<String> = []
 
     private static var appVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
@@ -148,11 +158,36 @@ final class AppModel: ObservableObject {
         self.generatedAt = Date()
         self.isScanning = false
         self.hasScanned = true
+        promptForUnconfirmedAccountIfNeeded()
+    }
+
+    /// 扫描发现已登录 Apple ID 且用户尚未回答时，自动弹窗确认归属。同一账号本次启动只自动弹一次。
+    private func promptForUnconfirmedAccountIfNeeded() {
+        guard let result = autoResults["management.appleID"],
+              result.needsAccountConfirmation,
+              let account = result.accountID, !account.isEmpty,
+              AccountOwnership.answer(for: account) == nil,
+              !promptedAccounts.contains(account) else { return }
+        promptedAccounts.insert(account)
+        pendingAccountConfirmation = AccountConfirmationPrompt(account: account)
+    }
+
+    /// 概览页/详情页的「立即确认」入口：主动重新唤起弹窗（不受自动弹一次的限制）。
+    func presentAccountConfirmation() {
+        guard let result = autoResults["management.appleID"],
+              result.needsAccountConfirmation,
+              let account = result.accountID, !account.isEmpty,
+              AccountOwnership.answer(for: account) == nil else { return }
+        pendingAccountConfirmation = AccountConfirmationPrompt(account: account)
     }
 
     /// 用户回答"这个 Apple ID 是不是你的账号"，记忆答案后重扫，让判定即时生效。
     func confirmAccount(_ account: String, isMine: Bool) async {
         AccountOwnership.set(account, isMine: isMine)
+        promptedAccounts.insert(account)
+        if pendingAccountConfirmation?.account == account {
+            pendingAccountConfirmation = nil
+        }
         await rescan()
     }
 

@@ -13,6 +13,7 @@ MacCheck is a local macOS inspection tool for buying and selling used Macs, in-s
 - Automatically identifies model, chip, memory, macOS version, serial number, model year, and other basics
 - Automatic checks for battery cycle count and health, storage, network, Bluetooth, and ports
 - Flags high-risk items for used-Mac deals: MDM, Apple ID / Activation Lock, security chip, and more
+- When an Apple ID is signed in, a dialog appears immediately asking "Is this your account?"; dismissing it still leaves a clear confirm action on the Overview page. Your answer is remembered per account
 - Interactive tests: per-key keyboard highlighting, solid-color / grayscale / checkerboard display patterns, audio, microphone, camera, Touch ID, trackpad, and more
 - Disk read/write speed test, performance stress test, and port-by-port testing
 - Local AI model suitability: estimates which local LLMs this Mac can run based on its memory

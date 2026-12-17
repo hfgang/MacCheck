@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct RootView: View {
     @StateObject private var model = AppModel()
@@ -19,6 +20,13 @@ struct RootView: View {
         .environmentObject(model)
         .preferredColorScheme(preferredScheme)
         .task { await model.scanIfNeeded() }
+        // 检测到已登录 Apple ID 就直接弹原生对话框问归属，不用用户先进详情页才发现
+        // 用 AppKit NSAlert：SwiftUI 三按钮 Alert 在 macOS 12 不可用
+        .onChange(of: model.pendingAccountConfirmation?.id) { _ in
+            if let prompt = model.pendingAccountConfirmation {
+                Task { @MainActor in presentAccountConfirmationDialog(prompt) }
+            }
+        }
         // 单参数闭包是 macOS 12 的 onChange 签名；零参数会被解析成 macOS 14 版本
         .onChange(of: languageRawValue) { _ in
             // 自动检测结果的文案是扫描时生成的，切换语言后重扫一遍
@@ -49,6 +57,32 @@ struct RootView: View {
                 DetailRouter()
             }
             .navigationViewStyle(.automatic)
+        }
+    }
+
+    /// 原生三按钮对话框：是我的 / 不是我的 / 稍后处理（Esc 等同稍后处理）。
+    private func presentAccountConfirmationDialog(_ prompt: AccountConfirmationPrompt) {
+        let alert = NSAlert()
+        alert.messageText = L("确认 Apple ID 归属", "Confirm Apple ID ownership")
+        alert.informativeText = L(
+            "检测到本机登录了 \(prompt.account)。\n\n这是你自己的账号吗？选「是我的账号」后不再提示；选「不是我的账号」会作为重点问题提示。选择会记住，不上传。",
+            "This Mac is signed in to \(prompt.account).\n\nIs this your own account? Choose Yes to ignore it from now on, or No to flag it as a major issue. Your answer stays on this Mac."
+        )
+        alert.alertStyle = .warning
+
+        _ = alert.addButton(withTitle: L("是我的账号", "Yes, it's mine"))          // 1000，默认 Return
+        _ = alert.addButton(withTitle: L("不是我的账号", "No, not mine"))          // 1001
+        let later = alert.addButton(withTitle: L("稍后处理", "Later"))             // 1002
+        later.keyEquivalent = "\u{1B}"                                            // Esc = 稍后处理
+
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            Task { await model.confirmAccount(prompt.account, isMine: true) }
+        case .alertSecondButtonReturn:
+            Task { await model.confirmAccount(prompt.account, isMine: false) }
+        default:
+            // 稍后处理：概览页会持续显示确认入口，不会藏起来
+            model.pendingAccountConfirmation = nil
         }
     }
 

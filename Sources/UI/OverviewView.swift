@@ -8,6 +8,9 @@ struct OverviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.Spacing.xl) {
                 deviceHeader
+                if let accountResult = model.result(id: "management.appleID"), accountResult.needsAccountConfirmation {
+                    accountPromptBanner(accountResult)
+                }
                 if !model.report.redFlags.isEmpty { redFlagSection }
                 categorySummary
                 testSummary
@@ -109,6 +112,34 @@ struct OverviewView: View {
         if name.contains("iMac") { return "desktopcomputer" }
         if name.contains("Air") { return "macbook" }
         return "macbook"
+    }
+
+    // MARK: - 账号归属确认（关掉弹窗后仍能在首页看到入口）
+
+    private func accountPromptBanner(_ result: CheckResult) -> some View {
+        let account = result.accountID ?? L("未知账号", "Unknown account")
+        return Card {
+            HStack(alignment: .top, spacing: DS.Spacing.md) {
+                Image(systemName: "questionmark.circle.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                    Text(L("需要你确认：Apple ID 归属", "Action needed: Apple ID ownership"))
+                        .font(DS.Font.bodyEmphasis)
+                    Text(L("检测到已登录 \(account)。确认是不是你的账号后，才能给出准确结论；不是你的账号会作为重点问题提示。",
+                           "Signed in as \(account). Confirm whether this is your account before a final verdict; if it isn’t yours, it will be flagged as a major issue."))
+                        .font(DS.Font.body).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button {
+                        model.presentAccountConfirmation()
+                    } label: {
+                        Label(L("立即确认", "Confirm now"), systemImage: "hand.tap.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                Spacer(minLength: 0)
+            }
+        }
     }
 
     // MARK: - 红旗区

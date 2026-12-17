@@ -19,7 +19,7 @@
 ## 本 fork 的判定修正（相对上游）
 
 - **电池健康度来源**：上游用 `AppleRawMaxCapacity / DesignCapacity` 的原始比值，长期插电且开启「优化电池充电」时该原始读数会随电量/温度漂移，且 Apple Silicon 上 `MaxCapacity` 实为「充电上限」（常被限在 80%）而非健康度，会被误当 100%。现改为优先取 `system_profiler SPPowerDataType -json` 的稳定英文键 `sppower_battery_health_maximum_capacity`（与系统设置一致，不受语言/管道影响），纯文本 `Maximum Capacity:` 作兜底，再退到 `NominalChargeCapacity / DesignCapacity`，最后才用原始值并标注为参考；兼容 macOS 27 的 `BatteryData` 嵌套字段布局。系统报告值直接显示在健康度摘要里。
-- **账号归属判定**：不做预设场景。检测到 Apple ID 登录后显示具体账号并询问「是不是你的账号」，选择按账号存 `UserDefaults`：是自己的则 Apple ID 与激活锁均降为正常提示（不再报异常），不是自己的才作为红旗报警；未回答前只作黄色提示不报警（避免误报）。企业 MDM 监管与账号无关，始终独立报警。
+- **账号归属判定**：不做预设场景。检测到 Apple ID 登录后**立即弹出系统对话框**，显示具体账号并询问「这是你的账号吗」；选「稍后处理」关掉后，概览页会持续显示醒目确认条，详情里也保留确认按钮。选择按账号存 `UserDefaults`：是自己的则 Apple ID 与激活锁均降为正常提示（不再报异常），不是自己的才作为红旗报警；未回答前只作黄色提示不报警（避免误报）。同一账号单次启动只自动弹一次，重扫/切换语言不会反复打扰。企业 MDM 监管与账号无关，始终独立报警。
 
 ## 验证
 
