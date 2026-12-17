@@ -21,7 +21,8 @@ SCHEME="MacCheck"
 APP_NAME="MacCheck"
 VERSION="1.3"
 BUILD_DIR="build_release"
-DMG_OUT="$HOME/Desktop/${APP_NAME}-${VERSION}.dmg"
+# 输出路径可通过环境变量覆盖；默认桌面，便于本地测试
+DMG_OUT="${MACCHECK_DMG_OUT:-$HOME/Desktop/${APP_NAME}-${VERSION}.dmg}"
 
 # —— 按需修改：你的 Developer ID 与 notarytool 凭证名 ——
 SIGN_ID="${MACCHECK_SIGN_ID:-Developer ID Application}"   # 留空或未装证书则跳过签名

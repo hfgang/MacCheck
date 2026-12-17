@@ -23,10 +23,16 @@ MacCheck 是一款面向二手 Mac 交易、门店验机和个人自检的 macOS
 
 ## 系统要求
 
-- macOS 14.0 或更高版本
+- **macOS 12.0 Monterey 或更高版本**（本 fork 已从上游的 14.0 下调；2015 款 MacBook Pro 可原生运行）
 - Apple Silicon 或 Intel Mac
-- Xcode 16 或更高版本用于源码构建
+- Xcode 14 或更高版本用于源码构建（Swift 5 语言模式，兼容 Xcode 14/15/16）
 - 可选：`xcodegen`，用于根据 `project.yml` 重新生成 Xcode 工程
+
+### 关于老机型支持范围（诚实说明）
+
+这一版把最低系统降到 **macOS 12**。原因：App 基于 SwiftUI，而 SwiftUI 本身从 macOS 10.15 才有，且上游代码里 `NavigationSplitView`、`onKeyPress` 等 API 分别是 macOS 13/14 才引入——这些已用 `if #available` 做降级处理。
+
+**2010 年左右的 Mac 官方最高只能到 macOS 10.13 High Sierra**，所以这一版**仍无法**在 10.13 上运行。要做到那一步，UI 层必须用 AppKit 重写（约 5000 行），属于重写而非移植，本 fork 暂不包含。如果你的目标是 2015 款 MacBook Pro（最高 macOS 12），这一版正好覆盖。
 
 ## 快速安装
 

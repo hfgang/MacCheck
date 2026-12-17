@@ -22,6 +22,8 @@
 	<string>4</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>用于蓝牙体检项，扫描周边设备验证射频是否正常。</string>
 	<key>NSCameraUsageDescription</key>

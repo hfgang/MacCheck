@@ -24,10 +24,16 @@ MacCheck is a local macOS inspection tool for buying and selling used Macs, in-s
 
 ## Requirements
 
-- macOS 14.0 or later
+- **macOS 12.0 Monterey or later** (lowered from upstream's 14.0 in this fork; a 2015 MacBook Pro can run it natively)
 - Apple Silicon or Intel Mac
-- Xcode 16 or later to build from source
+- Xcode 14 or later to build from source (Swift 5 language mode, compatible with Xcode 14/15/16)
 - Optional: `xcodegen`, to regenerate the Xcode project from `project.yml`
+
+### Supported old Macs — an honest note
+
+This fork lowers the minimum to **macOS 12**. The app is built with SwiftUI (available since macOS 10.15), and upstream APIs such as `NavigationSplitView` and `onKeyPress` require macOS 13/14 — those are now guarded with `if #available` fallbacks.
+
+**Macs from around 2010 officially top out at macOS 10.13 High Sierra**, so this version still **cannot** run on 10.13. Supporting that would require rewriting the UI layer in AppKit (~5,000 lines) — a rewrite rather than a port, which this fork does not include. If your target is a 2015 MacBook Pro (max macOS 12), this build covers it.
 
 ## Quick Install
 

@@ -1,9 +1,11 @@
 import SwiftUI
+import AppKit
 
 /// 屏幕坏点/色带/残影测试：全屏轮播纯色与图案，点按或空格切换，随时可标记异常。
 struct ScreenCheckView: View {
     @StateObject private var model = ScreenCheckModel()
-    @FocusState private var isFocused: Bool
+    // onKeyPress 是 macOS 14+；用 AppKit 本地事件监听覆盖全版本
+    @State private var keyMonitor: Any?
     let onFinish: (CheckResult) -> Void
 
     var body: some View {
@@ -16,20 +18,36 @@ struct ScreenCheckView: View {
                 overlayBar
             }
         }
-        .focusable()
-        .focused($isFocused)
         .onAppear {
-            isFocused = true
             NSCursor.setHiddenUntilMouseMoves(true) // 指针也会挡住坏点
+            installKeyMonitor()
         }
-        .onKeyPress(.space) { model.advance(); return .handled }
-        .onKeyPress(.rightArrow) { model.advance(); return .handled }
-        .onKeyPress(.escape) { finish(exitedEarly: !model.isLastStage); return .handled }
-        .onKeyPress(characters: CharacterSet(charactersIn: "fF")) { _ in
-            model.flagCurrent()
-            return .handled
+        .onDisappear {
+            if let monitor = keyMonitor { NSEvent.removeMonitor(monitor) }
+            keyMonitor = nil
+            NSCursor.setHiddenUntilMouseMoves(false)
         }
         .onTapGesture { model.advance() }
+    }
+
+    /// keyCode: 49=空格 124=右箭头 53=Esc；其余按字符匹配 F。
+    private func installKeyMonitor() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            switch event.keyCode {
+            case 49, 124:
+                model.advance()
+                return nil // 吞掉事件，避免触发系统默认行为
+            case 53:
+                finish(exitedEarly: !model.isLastStage)
+                return nil
+            default:
+                if let chars = event.characters?.lowercased(), chars == "f" {
+                    model.flagCurrent()
+                    return nil
+                }
+                return event
+            }
+        }
     }
 
     @ViewBuilder

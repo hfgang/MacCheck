@@ -1,5 +1,16 @@
 import SwiftUI
 
+/// 侧边栏列宽：macOS 13 用原生 modifier，12 用 frame 近似等价。
+private struct SidebarWidthModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 13.0, *) {
+            content.navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 280)
+        } else {
+            content.frame(minWidth: 220, idealWidth: 240, maxWidth: 280)
+        }
+    }
+}
+
 /// 侧边栏：概览 + 系统检测 + 硬件测试三段分组，每行显示 SF Symbol 与状态圆点。
 struct SidebarView: View {
     @EnvironmentObject private var model: AppModel
@@ -20,7 +31,7 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 280)
+        .modifier(SidebarWidthModifier())
         .safeAreaInset(edge: .bottom) { rescanBar }
     }
 

@@ -183,11 +183,14 @@ struct DiskSpeedCheckView: View {
     private func speedStat(title: String, value: Double?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(DS.Font.caption).foregroundStyle(.secondary)
-            Text(value.map { String(format: "%.0f", $0) } ?? "—")
-                .font(.system(size: 30, weight: .bold))
-                .foregroundStyle(.primary)
-            + Text(value != nil ? " MB/s" : "")
-                .font(DS.Font.caption).foregroundStyle(.secondary)
+            // 用 HStack 替代 Text + Text：后者在 macOS 12 上会强制走 macOS 14 的 Text 特化重载
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text(value.map { String(format: "%.0f", $0) } ?? "—")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(.primary)
+                Text(value != nil ? " MB/s" : "")
+                    .font(DS.Font.caption).foregroundStyle(.secondary)
+            }
         }
     }
 }

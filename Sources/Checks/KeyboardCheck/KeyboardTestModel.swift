@@ -125,7 +125,8 @@ final class KeyboardTestModel: ObservableObject {
     private func flash(_ code: UInt16) {
         pressedKeyCodes.insert(code)
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
+            // Duration API 是 macOS 13+，用纳秒版本兼容 macOS 12
+            try? await Task.sleep(nanoseconds: 250_000_000)
             if self?.pressStartTimes[code] == nil { self?.pressedKeyCodes.remove(code) }
         }
     }

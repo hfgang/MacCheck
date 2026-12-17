@@ -11,14 +11,10 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            NavigationSplitView {
-                SidebarView()
-            } detail: {
-                DetailRouter()
-            }
-            .disabled(model.fullscreenTest != nil)
-            // 语言切换后整棵视图重建，所有 L(...) 文案即时刷新
-            .id(languageRawValue)
+            navigationContainer
+                .disabled(model.fullscreenTest != nil)
+                // 语言切换后整棵视图重建，所有 L(...) 文案即时刷新
+                .id(languageRawValue)
         }
         .environmentObject(model)
         .preferredColorScheme(preferredScheme)
@@ -34,6 +30,24 @@ struct RootView: View {
             } else {
                 FullscreenPresenter.dismiss()
             }
+        }
+    }
+
+    /// NavigationSplitView 仅 macOS 13+；12 上回退到双栏 NavigationView。
+    @ViewBuilder
+    private var navigationContainer: some View {
+        if #available(macOS 13.0, *) {
+            NavigationSplitView {
+                SidebarView()
+            } detail: {
+                DetailRouter()
+            }
+        } else {
+            NavigationView {
+                SidebarView()
+                DetailRouter()
+            }
+            .navigationViewStyle(.automatic)
         }
     }
 
