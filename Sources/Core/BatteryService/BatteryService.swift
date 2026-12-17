@@ -1,8 +1,9 @@
 import Foundation
 import IOKit
 
-/// A2：电池健康。循环次数/容量走 IORegistry `AppleSmartBattery`，
-/// 并用 `ioreg` 命令行输出做第二来源交叉核对（5.5 防篡改：两条独立路径读同一数据，不一致就标红）。
+/// A2：电池健康。循环次数走 IORegistry `AppleSmartBattery` 与 `ioreg` 双来源交叉核对；
+/// 健康度优先采用 macOS 自己报告的 Maximum Capacity（与「系统设置 > 电池 > 电池健康」一致），
+/// 原始容量只作参考——长期插电并开启「优化电池充电」时，原始读数会随电量/温度漂移。
 enum BatteryService {
 
     private static func openBatteryService() -> io_service_t {
@@ -22,13 +23,44 @@ enum BatteryService {
         return props
     }
 
-    /// 第二来源：直接解析 `ioreg` 命令行文本输出中的 CycleCount，走的是另一条独立的数据管道。
+    /// Apple 从 macOS 27 起把容量字段挪进 BatteryData 字典；优先顶层，再查嵌套。
+    private static func intValue(_ key: String, from props: [String: Any]) -> Int? {
+        if let v = props[key] as? Int { return v }
+        if let bd = props["BatteryData"] as? [String: Any], let v = bd[key] as? Int { return v }
+        return nil
+    }
+
+    /// 温度在部分机型上位于 AppleSmartBatteryPack 子节点的 BatteryData 里。
+    private static func batteryTemperatureC(props: [String: Any]) -> Double? {
+        if let raw = intValue("Temperature", from: props), raw > 0 { return Double(raw) / 100.0 }
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBatteryPack"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        var unmanaged: Unmanaged<CFMutableDictionary>?
+        guard IORegistryEntryCreateCFProperties(service, &unmanaged, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+              let pack = unmanaged?.takeRetainedValue() as? [String: Any],
+              let raw = intValue("Temperature", from: pack), raw > 0 else { return nil }
+        return Double(raw) / 100.0
+    }
+
+    /// 第二来源：直接解析 `ioreg` 命令行文本输出中的 CycleCount，走独立的数据管道。
     private static func ioregCycleCount() -> Int? {
         let output = ShellRunner.run("/usr/sbin/ioreg", ["-rd1", "-c", "AppleSmartBattery"])
         guard let range = output.range(of: "\"CycleCount\" = ") else { return nil }
         let tail = output[range.upperBound...]
         let numberString = tail.prefix { $0.isNumber }
         return Int(numberString)
+    }
+
+    /// 系统自己报告的最大容量百分比——与「系统信息 > 电源 > 电池信息 > 最大容量」同源。
+    /// Apple 官方明确建议以该值为准（原始读数未经温度/老化的补偿）。
+    private static func systemMaximumCapacityPercent() -> Int? {
+        let output = ShellRunner.run("/usr/sbin/system_profiler", ["SPPowerDataType"])
+        guard let range = output.range(of: "Maximum Capacity:") else { return nil }
+        let tail = output[range.upperBound...]
+        let numberString = tail.prefix { $0.isNumber }
+        guard let value = Int(numberString), value > 0, value <= 100 else { return nil }
+        return value
     }
 
     static func runAll() -> [CheckResult] {
@@ -44,30 +76,59 @@ enum BatteryService {
 
         var results: [CheckResult] = []
 
-        let cycleCount = props["CycleCount"] as? Int ?? 0
-        let designCapacity = props["DesignCapacity"] as? Int ?? 0
-        let rawMaxCapacity = props["AppleRawMaxCapacity"] as? Int ?? 0
-        let maxCapacityPercentRaw = props["MaxCapacity"] as? Int
-        let isCharging = props["IsCharging"] as? Bool ?? false
-        let externalConnected = props["ExternalConnected"] as? Bool ?? false
-        let temperatureRaw = props["Temperature"] as? Int ?? 0
-        let temperatureC = Double(temperatureRaw) / 100.0
+        let cycleCount = intValue("CycleCount", from: props) ?? 0
+        let designCapacity = intValue("DesignCapacity", from: props) ?? 0
+        let rawMaxCapacity = intValue("AppleRawMaxCapacity", from: props) ?? 0
+        let nominalCapacity = intValue("NominalChargeCapacity", from: props) ?? 0
+        /// 注意：Apple Silicon 上这是 0-100 的「充电上限」而非健康度，开启优化电池充电时常为 80。
+        let chargeLimitPercent = intValue("MaxCapacity", from: props)
+        let stateOfCharge = intValue("CurrentCapacity", from: props)
+        let isCharging = (props["IsCharging"] as? Bool) ?? false
+        let externalConnected = (props["ExternalConnected"] as? Bool) ?? false
 
+        // 健康度：来源优先级 系统报告 > 标称容量 > 原始容量
+        // 原始容量会随电量/温度漂移，且不含电池保留容量，只作为最后兜底并明确标注。
+        let systemPercent = systemMaximumCapacityPercent()
         var health: Double?
-        if designCapacity > 0 && rawMaxCapacity > 0 {
+        var healthSource: String = ""
+        if let systemPercent {
+            health = Double(systemPercent)
+            healthSource = L("macOS 系统报告的最大容量", "Maximum Capacity reported by macOS")
+        } else if designCapacity > 0 && nominalCapacity > 0 {
+            health = Double(nominalCapacity) / Double(designCapacity) * 100.0
+            healthSource = L("标称容量 ÷ 设计容量（近似系统显示值）", "Nominal capacity ÷ design capacity (close to what macOS shows)")
+        } else if designCapacity > 0 && rawMaxCapacity > 0 {
             health = Double(rawMaxCapacity) / Double(designCapacity) * 100.0
-        } else if let pct = maxCapacityPercentRaw, pct > 0 && pct <= 100 {
-            health = Double(pct)
+            healthSource = L("原始容量 ÷ 设计容量（未经补偿，仅供参考）", "Raw capacity ÷ design capacity (uncompensated, for reference only)")
         }
 
         var details: [String: String] = [
             L("循环次数", "Cycle count"): "\(cycleCount)",
             L("设计容量(mAh)", "Design capacity (mAh)"): designCapacity > 0 ? "\(designCapacity)" : "N/A",
-            L("当前最大容量(mAh)", "Current max capacity (mAh)"): rawMaxCapacity > 0 ? "\(rawMaxCapacity)" : "N/A",
-            L("电池温度", "Battery temperature"): String(format: "%.1f °C", temperatureC),
-            L("是否充电中", "Charging"): isCharging ? L("是", "Yes") : L("否", "No"),
-            L("是否接电源", "Power connected"): externalConnected ? L("是", "Yes") : L("否", "No"),
+            L("标称满充容量(mAh)", "Nominal charge capacity (mAh)"): nominalCapacity > 0 ? "\(nominalCapacity)" : "N/A",
+            L("原始满充容量(mAh)", "Raw max capacity (mAh)"): rawMaxCapacity > 0 ? "\(rawMaxCapacity)" : "N/A",
         ]
+        if let systemPercent {
+            details[L("系统报告最大容量", "System-reported maximum capacity")] = "\(systemPercent)%"
+        }
+        if let limit = chargeLimitPercent, limit > 0 && limit <= 100 {
+            // 这是充电上限，不是健康度。长期插电+优化电池充电时系统会主动压到 80% 左右。
+            details[L("当前充电上限", "Current charge limit")] = "\(limit)%"
+        }
+        if let soc = stateOfCharge {
+            details[L("当前电量", "Current charge")] = "\(soc)%"
+        }
+        if let temperature = batteryTemperatureC(props: props) {
+            details[L("电池温度", "Battery temperature")] = String(format: "%.1f °C", temperature)
+        }
+        details[L("是否充电中", "Charging")] = isCharging ? L("是", "Yes") : L("否", "No")
+        details[L("是否接电源", "Power connected")] = externalConnected ? L("是", "Yes") : L("否", "No")
+        if externalConnected && !isCharging {
+            details[L("供电说明", "Power note")] = L(
+                "已接电源但未在充电：macOS 的「优化电池充电」会长期把电量限制在 80% 左右以减缓老化，这属于系统正常的电池保护策略，不代表电池故障，也不影响上面的健康度数值。",
+                "Powered but not charging: macOS Optimized Battery Charging intentionally holds the charge near 80% during long periods on power to slow aging. This is normal protection, not a fault, and does not affect the health figure above."
+            )
+        }
         if let serial = props["BatterySerialNumber"] as? String {
             details[L("电池序列号", "Battery serial number")] = serial
         }
@@ -112,18 +173,20 @@ enum BatteryService {
             let headline: String? = health < 60
                 ? L("⛔ 电池健康度仅 \(Int(health))%，日常使用可能出现续航明显缩水或自动关机，建议购买前要求更换电池或大幅议价。", "⛔ Battery health is only \(Int(health))%. Expect much shorter battery life or sudden shutdowns. Ask for a battery replacement or a big discount before buying.")
                 : nil
+            var healthDetails = details
+            healthDetails[L("健康度数据来源", "Health data source")] = healthSource
             results.append(CheckResult(
                 id: "battery.health",
-                title: L("电池健康度", "Battery health"),
+                title: L("电池健康", "Battery health"),
                 status: healthStatus,
                 summary: L("健康度约 \(Int(health))%", "Health about \(Int(health))%") + (health >= 80 ? L("，状态良好", ", in good shape") : health >= 60 ? L("，有明显衰减但可用", ", noticeably worn but usable") : L("，衰减严重", ", badly worn")),
-                rawDetails: details,
+                rawDetails: healthDetails,
                 isRedFlagHeadline: headline
             ))
         } else {
             results.append(CheckResult(
                 id: "battery.health",
-                title: L("电池健康度", "Battery health"),
+                title: L("电池健康", "Battery health"),
                 status: .warning,
                 summary: L("本机型未提供标准健康度数据，仅供参考原始容量数值", "This model doesn't report a standard health figure; see the raw capacity numbers for reference"),
                 rawDetails: details

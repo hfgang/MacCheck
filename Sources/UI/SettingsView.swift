@@ -35,6 +35,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @AppStorage("appTheme") private var themeRawValue = AppTheme.system.rawValue
     @AppStorage(AppLanguage.storageKey) private var languageRawValue = AppLanguage.system.rawValue
+    @AppStorage(DetectionScenario.storageKey) private var scenarioRawValue = DetectionScenario.secondHand.rawValue
 
     private var selectedTheme: Binding<AppTheme> {
         Binding {
@@ -44,15 +45,56 @@ struct SettingsView: View {
         }
     }
 
+    private var selectedScenario: Binding<DetectionScenario> {
+        Binding {
+            DetectionScenario(rawValue: scenarioRawValue) ?? .secondHand
+        } set: { newValue in
+            scenarioRawValue = newValue.rawValue
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.Spacing.lg) {
                 CheckHeader(
                     icon: "gearshape.fill",
                     title: L("设置", "Settings"),
-                    subtitle: L("调整 MacCheck 的显示偏好。设置会保存在本机，下次打开自动沿用。",
-                                "Adjust how MacCheck looks. Settings are saved on this Mac and kept next time you open it.")
+                    subtitle: L("调整检测场景与显示偏好。设置会保存在本机，下次打开自动沿用。",
+                                "Choose the check scenario and display preferences. Settings are saved on this Mac and kept next time you open it.")
                 )
+
+                Card {
+                    HStack(alignment: .top, spacing: DS.Spacing.md) {
+                        Image(systemName: "handshake.fill")
+                            .font(.system(size: 20))
+                            .foregroundStyle(.tint)
+                            .frame(width: 28)
+
+                        VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+                            Text(L("检测场景", "Check scenario")).font(DS.Font.bodyEmphasis)
+                            Text(L("决定如何看待 Apple ID、激活锁等账号绑定项。企业 MDM 监管不受此选项影响，始终如实提示。切换后会自动重新扫描。",
+                                   "Decides how Apple ID, Activation Lock and other account bindings are judged. Enterprise MDM supervision is unaffected and always reported. Switching triggers a rescan."))
+                                .font(DS.Font.body)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            Picker(L("检测场景", "Check scenario"), selection: selectedScenario) {
+                                ForEach(DetectionScenario.allCases) { scenario in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(scenario.title)
+                                        Text(scenario.subtitle)
+                                            .font(DS.Font.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .tag(scenario)
+                                }
+                            }
+                            .pickerStyle(.radioGroup)
+                            .labelsHidden()
+                            .padding(.top, DS.Spacing.xs)
+                        }
+                    }
+                }
 
                 Card {
                     HStack(alignment: .top, spacing: DS.Spacing.md) {

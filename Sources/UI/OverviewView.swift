@@ -3,6 +3,11 @@ import SwiftUI
 /// 概览页：打开即见。机器档案头部 + 综合评分 + 红旗区 + 各分类状态一览（可点击跳转）。
 struct OverviewView: View {
     @EnvironmentObject private var model: AppModel
+    @AppStorage(DetectionScenario.storageKey) private var scenarioRawValue = DetectionScenario.secondHand.rawValue
+
+    private var currentScenario: DetectionScenario {
+        DetectionScenario(rawValue: scenarioRawValue) ?? .secondHand
+    }
 
     var body: some View {
         ScrollView {
@@ -66,6 +71,21 @@ struct OverviewView: View {
                             if !p.modelYear.isEmpty {
                                 metaChip(icon: "calendar", text: L("\(p.modelYear) 年款", "\(p.modelYear) model"))
                             }
+                            Button {
+                                model.selection = .settings
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: currentScenario == .ownDevice ? "person.fill.checkmark" : "bag.fill")
+                                    Text(currentScenario.title)
+                                }
+                                .font(DS.Font.caption)
+                                .foregroundStyle(.tint)
+                                .padding(.horizontal, DS.Spacing.sm)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                            }
+                            .buttonStyle(.plain)
+                            .help(L("点击切换检测场景", "Click to change the check scenario"))
                         }
                     }
                 }

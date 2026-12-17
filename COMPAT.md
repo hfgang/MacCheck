@@ -16,6 +16,11 @@
 | `Info.plist` | 新增 `LSMinimumSystemVersion = 12.0` |
 | `build_and_notarize.sh` | DMG 输出路径支持 `MACCHECK_DMG_OUT` 环境变量覆盖 |
 
+## 本 fork 的判定修正（相对上游）
+
+- **电池健康度来源**：上游用 `AppleRawMaxCapacity / DesignCapacity` 的原始比值，长期插电且开启「优化电池充电」时该原始读数会随电量/温度漂移，且 Apple Silicon 上 `MaxCapacity` 实为「充电上限」（常被限在 80%）而非健康度，会被误当 100%。现改为优先取 `system_profiler SPPowerDataType` 的 `Maximum Capacity`（与系统设置一致），再退到 `NominalChargeCapacity / DesignCapacity`，最后才用原始值并标注为参考；兼容 macOS 27 的 `BatteryData` 嵌套字段布局。
+- **检测场景**：新增 `DetectionScenario`（二手验机 / 自有设备自检，存 `UserDefaults`，默认二手验机）。自有设备场景下 Apple ID 登录与激活锁开启降为正常提示，二手验机场景维持原有红旗判定；企业 MDM 监管两种场景都保持红旗，仅调整文案口吻。切换场景自动重扫。
+
 ## 验证
 
 - 用 Xcode 27.3 / Swift 6.4 对 macOS 12 target 做类型检查，**arm64 与 x86_64 双架构零系统版本不兼容错误**。

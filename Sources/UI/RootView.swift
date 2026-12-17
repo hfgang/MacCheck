@@ -4,6 +4,7 @@ struct RootView: View {
     @StateObject private var model = AppModel()
     @AppStorage("appTheme") private var themeRawValue = AppTheme.system.rawValue
     @AppStorage(AppLanguage.storageKey) private var languageRawValue = AppLanguage.system.rawValue
+    @AppStorage(DetectionScenario.storageKey) private var scenarioRawValue = DetectionScenario.secondHand.rawValue
 
     private var preferredScheme: ColorScheme? {
         (AppTheme(rawValue: themeRawValue) ?? .system).colorScheme
@@ -22,6 +23,10 @@ struct RootView: View {
         // 单参数闭包是 macOS 12 的 onChange 签名；零参数会被解析成 macOS 14 版本
         .onChange(of: languageRawValue) { _ in
             // 自动检测结果的文案是扫描时生成的，切换语言后重扫一遍
+            Task { await model.rescan() }
+        }
+        .onChange(of: scenarioRawValue) { _ in
+            // 检测场景决定账号/锁定项的判定，切换后按新场景重扫
             Task { await model.rescan() }
         }
         .onChange(of: model.fullscreenTest?.id) { _ in
